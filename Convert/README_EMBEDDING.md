@@ -17,7 +17,7 @@ docker run -d -p 6333:6333 \
 
 **Vérifier :**
 ```bash
-curl http://localhost:6333/health
+curl http://localhost:6333/healthz
 ```
 
 ## Utilisation
@@ -40,8 +40,8 @@ python3 embed_to_qdrant.py
 # Changer la taille des chunks
 python3 embed_to_qdrant.py --chunk-size 1000
 
-# Utiliser un modèle différent
-python3 embed_to_qdrant.py --model sentence-transformers/paraphrase-multilingual-mpnet-base-v2
+# Repartir d'une collection vide
+python3 embed_to_qdrant.py --recreate
 
 # Nom de collection personnalisé
 python3 embed_to_qdrant.py --collection mes_documents
@@ -61,7 +61,7 @@ curl http://localhost:6333/collections | jq
 
 ### Test de recherche
 ```bash
-python3 ../Mini_test_rag.py
+python3 ../rag_system.py -q "Comment installer Apache2 ?" --context-only
 ```
 
 ## Configuration
@@ -90,6 +90,9 @@ docker start qdrant
 # Convertir les documents (si pas déjà fait)
 python3 Convert_all_to_json.py
 
+# Réparer les accents cassés par l'extraction PDF
+python3 clean_json_text.py
+
 # Créer les embeddings
 python3 embed_to_qdrant.py
 
@@ -97,7 +100,7 @@ python3 embed_to_qdrant.py
 firefox http://localhost:6333/dashboard
 
 # Tester
-python3 ../Mini_test_rag.py
+python3 ../rag_system.py -q "Comment installer Apache2 ?" --context-only
 ```
 
 ## Comment ça marche
@@ -123,15 +126,14 @@ docker logs qdrant       # Voir erreurs
 docker restart qdrant    # Redémarrer
 ```
 
-**Collection existe déjà :**
+**Dimension des vecteurs incompatible (modèle d'embedding changé) :**
 ```bash
-curl -X DELETE http://localhost:6333/collections/insa_docs
-python3 embed_to_qdrant.py
+python3 embed_to_qdrant.py --recreate
 ```
 
 **Trop lent :**
 ```bash
-# Utiliser modèle plus léger
-python3 embed_to_qdrant.py --model all-MiniLM-L6-v2
+# Utiliser un modèle plus léger : modifier EMBEDDING_MODEL dans insa_assistant/config.py, puis
+python3 embed_to_qdrant.py --recreate
 ```
 

@@ -38,7 +38,7 @@ Web Interface (web_app.py)
 
 ## 📋 Prérequis
 
-- Python 3.8+
+- Python 3.10+
 - Docker (pour Qdrant)
 - Ollama (pour les LLM)
 - Compte Celene INSA
@@ -55,11 +55,13 @@ cd INSAssistant
 ### 2. Installer les dépendances Python
 
 ```bash
-# Pour le scraping et conversion
-pip install -r Convert/requirements_embedding.txt
+# Tout installer
+pip install -r requirements.txt
 
-# Pour l'interface web
-pip install -r requirements_web.txt
+# Ou seulement une partie
+pip install -r requirements_scraper.txt            # Scraping
+pip install -r Convert/requirements_embedding.txt  # Conversion et indexation
+pip install -r requirements_web.txt                # Interface web et CLI
 ```
 
 ### 3. Lancer Qdrant (base vectorielle)
@@ -73,7 +75,7 @@ docker run -d -p 6333:6333 \
 
 Vérifier que Qdrant fonctionne :
 ```bash
-curl http://localhost:6333/health
+curl http://localhost:6333/healthz
 ```
 
 ### 4. Installer Ollama et télécharger un modèle
@@ -105,35 +107,49 @@ cp celene.conf.sample celene.conf
 python3 celene_scraper.py
 ```
 
-Les documents seront téléchargés dans `Data/`
+Les documents seront téléchargés dans `Data/` (`root_dir` dans `celene.conf`). Les fichiers déjà
+présents ne sont pas retéléchargés.
+
+```bash
+python3 celene_scraper.py list                 # Lister les cours et leurs ID
+python3 celene_scraper.py scrape-course 12345  # Un seul cours
+python3 celene_scraper.py --no-cache           # Tout retélécharger (documents mis à jour)
+python3 celene_scraper.py --open-links         # Ouvrir aussi les ressources URL dans le navigateur
+```
 
 ### Étape 2 : Convertir les documents en JSON
 
 ```bash
-cd Convert
-python3 Convert_all_to_json.py
+python3 Convert/Convert_all_to_json.py
+
+# Réparer les accents cassés par l'extraction PDF (recommandé)
+python3 Convert/clean_json_text.py
 ```
 
-Les fichiers JSON seront dans `Data_json/`
+Les fichiers JSON seront dans `Data_json/` (`cours.pdf` → `cours.pdf.json`)
 
 ### Étape 3 : Créer les embeddings et indexer dans Qdrant
 
 ```bash
-cd Convert
-python3 embed_to_qdrant.py
+python3 Convert/embed_to_qdrant.py
 ```
+
+Relancer la commande met à jour les documents sans créer de doublons.
 
 Options utiles :
 ```bash
 # Test avec 10 fichiers seulement
-python3 embed_to_qdrant.py --limit 10
+python3 Convert/embed_to_qdrant.py --limit 10
 
 # Changer la taille des chunks
-python3 embed_to_qdrant.py --chunk-size 1000
+python3 Convert/embed_to_qdrant.py --chunk-size 1000
 
-# Utiliser un modèle d'embedding différent
-python3 embed_to_qdrant.py --model sentence-transformers/paraphrase-multilingual-mpnet-base-v2
+# Repartir d'une collection vide (obligatoire après un changement de modèle)
+python3 Convert/embed_to_qdrant.py --recreate
 ```
+
+> ⚠️ L'indexation et la recherche doivent utiliser le même modèle d'embedding. Pour en changer,
+> modifier `EMBEDDING_MODEL` dans `insa_assistant/config.py`, puis réindexer avec `--recreate`.
 
 ### Étape 4 : Lancer l'interface web
 
@@ -142,6 +158,14 @@ streamlit run web_app.py
 ```
 
 L'application sera accessible sur : **http://localhost:8501**
+
+Ou en ligne de commande :
+
+```bash
+python3 rag_system.py                                         # Mode interactif
+python3 rag_system.py -q "Comment installer Apache2 ?"        # Une question
+python3 rag_system.py -q "Comment installer Apache2 ?" --context-only  # Recherche seule, sans LLM
+```
 
 ## 💡 Utilisation de l'interface web
 
@@ -170,28 +194,33 @@ Exemples de questions :
 
 ```
 INSAssistant/
-├── celene_scraper.py           # Scraper pour Celene
-├── celene.conf                 # Configuration (à créer)
-├── celene.conf.sample          # Exemple de configuration
-├── rag_system.py               # Système RAG (retrieve + generate)
+├── celene_scraper.py           # CLI : téléchargement depuis Celene
+├── rag_system.py               # CLI : questions/réponses
 ├── web_app.py                  # Interface web Streamlit
-├── requirements_web.txt        # Dépendances web
-├── assets/
-│   └── insa_logo.png          # Logo INSA
-├── Celene_parser/
-│   ├── auth.py                # Authentification CAS
-│   ├── models.py              # Modèles de données
-│   ├── parser.py              # Parseur HTML Celene
-│   └── utils.py               # Utilitaires
-├── Convert/
-│   ├── Convert_all_to_json.py # Conversion documents → JSON
-│   ├── embed_to_qdrant.py     # Création embeddings + indexation
-│   ├── clean_json_text.py     # Nettoyage du JSON
-│   ├── requirements_embedding.txt
-│   └── README_EMBEDDING.md    # Documentation embedding
+├── celene.conf.sample          # Exemple de configuration (à copier en celene.conf)
+├── requirements*.txt           # Dépendances
+├── insa_assistant/             # Modules partagés par tous les scripts
+│   ├── config.py               # Valeurs par défaut (modèles, Qdrant, dossiers, chunks)
+│   ├── converter.py            # Extraction PDF, Word, code, texte → JSON
+│   ├── json_store.py           # Lecture, écriture et validation des JSON
+│   ├── text_cleaning.py        # Normalisation et réparation du texte
+│   ├── text_quality.py         # Détection des problèmes de texte
+│   ├── chunking.py             # Découpage en chunks
+│   ├── vector_store.py         # Embeddings + Qdrant (indexation et recherche)
+│   ├── assistant.py            # Pipeline RAG + Ollama
+│   └── console.py              # Affichage UTF-8 sous Windows
+├── Celene_parser/              # Authentification CAS, parsing et téléchargement Celene
+├── Convert/                    # CLI de préparation des données
+│   ├── Convert_all_to_json.py  # Documents → JSON
+│   ├── clean_json_text.py      # Réparation des accents
+│   ├── check_cleaned_text.py   # Contrôle qualité du texte
+│   ├── remove_corrupted_json.py
+│   ├── embed_to_qdrant.py      # Indexation dans Qdrant
+│   └── README_EMBEDDING.md
+├── tests/                      # Tests (pytest)
 ├── Data/                       # Documents bruts (PDF, DOCX, etc.)
 ├── Data_json/                  # Documents convertis en JSON
-├── qdrant_storage/            # Base de données Qdrant
+├── qdrant_storage/             # Base de données Qdrant
 └── Logs/                       # Logs du scraper
 ```
 
@@ -224,7 +253,21 @@ Pour améliorer la vitesse de réponse :
 | **codellama** | 7 GB | ⚡ | ⭐⭐⭐⭐ | Questions code/programmation |
 | **deepseek-coder** | 6.7 GB | ⚡⚡ | ⭐⭐⭐⭐ | Spécialisé programmation |
 
+## 🧪 Tests
+
+```bash
+pip install pytest
+pytest
+```
+
+Les tests n'ont besoin ni de Qdrant, ni d'Ollama, ni d'un accès à Celene.
+
 ## 🔧 Dépannage
+
+### "Collection holds …-d vectors but …"
+
+La collection a été indexée avec un autre modèle d'embedding : relancer
+`python3 Convert/embed_to_qdrant.py --recreate`.
 
 ### Qdrant ne démarre pas
 
@@ -294,6 +337,5 @@ Pour tout problème ou question :
 - Créer une issue sur GitHub
 - Consulter les README spécifiques :
   - [README_EMBEDDING.md](Convert/README_EMBEDDING.md) - Guide des embeddings
-  - [README_WEB.md](README_WEB.md) - Guide de l'interface web
 
 ---
