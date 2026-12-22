@@ -5,6 +5,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import insa_assistant.assistant as assistant_module
+from insa_assistant import config
 
 APP = str(Path(__file__).resolve().parent.parent / "web_app.py")
 
@@ -21,13 +22,24 @@ class FakeAssistant:
     def __init__(self, **_):
         FakeAssistant.created += 1
 
-    def retrieve_documents(self, query, limit):
-        self.calls.append(limit)
-        return [{"source": "cours.pdf", "page": 3, "score": 0.9, "text": "extrait"}]
+    def retrieve_documents(self, query, limit, min_score):
+        self.calls.append((limit, min_score))
+        return [d for d in [{"source": "cours.pdf", "page": 3, "score": 0.9, "text": "extrait"}]
+                if d["score"] >= min_score]
 
-    def generate_answer(self, query, documents, llm_model):
+    def stream_answer(self, query, documents, llm_model):
         self.calls.append(llm_model)
-        return {"answer": f"Réponse {llm_model}", "sources": documents, "model": llm_model}
+        return FakeStream(["Réponse ", llm_model])
+
+
+class FakeStream:
+    def __init__(self, pieces):
+        self.pieces, self.text = pieces, ""
+
+    def __iter__(self):
+        for piece in self.pieces:
+            self.text += piece
+            yield piece
 
 
 @pytest.fixture
@@ -53,13 +65,33 @@ def test_conversation(app):
     app.selectbox[0].set_value("mistral").run()
     app.slider[0].set_value(7).run()
     next(b for b in app.button if "TCP/IP" in b.label).click().run()
-    assert FakeAssistant.calls == [3, "phi", 7, "mistral"]
+    assert FakeAssistant.calls == [(3, config.MIN_SCORE), "phi", (7, config.MIN_SCORE), "mistral"]
     assert FakeAssistant.created == 1  # changer de LLM ou de top_k ne recharge pas le modèle
 
     app.checkbox[0].uncheck().run()
     assert "cours.pdf" not in rendered(app)
     next(b for b in app.button if "Effacer" in b.label).click().run()
     assert "Réponse" not in rendered(app)
+
+
+def test_question_without_relevant_document(app):
+    app.slider[1].set_value(0.95).run()
+    app.chat_input[0].set_value("recette ?").run()
+    assert not app.exception and "Aucun document pertinent" in rendered(app)
+    assert FakeAssistant.calls == [(3, 0.95)]
+
+
+def test_partial_answer_survives_an_interruption(app, monkeypatch):
+    def broken(self, query, documents, llm_model):
+        def pieces():
+            yield "Début de réponse"
+            raise RuntimeError("coupure")
+        return FakeStream(pieces())
+    monkeypatch.setattr(FakeAssistant, "stream_answer", broken)
+    app.chat_input[0].set_value("q").run()
+    assert "coupure" in app.error[0].value
+    app.run()
+    assert "Début de réponse" in rendered(app)
 
 
 def test_initialisation_error_is_shown(monkeypatch):

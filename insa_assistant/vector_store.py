@@ -1,7 +1,7 @@
 """Accès à Qdrant et au modèle d'embedding, partagé par l'indexation et la recherche."""
 
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Set
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -89,13 +89,25 @@ class VectorStore:
         for i in range(0, len(points), batch):
             self.client.upsert(collection_name=self.collection, points=points[i:i + batch], wait=True)
 
-    def search(self, query: str, limit: int) -> List[Dict]:
-        """Chunks les plus proches de la question."""
+    def source_paths(self) -> Set[str]:
+        """Chemins de tous les documents indexés."""
+        paths, offset = set(), None
+        while True:
+            points, offset = self.client.scroll(
+                self.collection, limit=1000, offset=offset, with_payload=['source_path'])
+            paths.update(p.payload.get('source_path', '') for p in points)
+            if offset is None:
+                return paths
+
+    def search(self, query: str, limit: int, min_score: Optional[float] = None) -> List[Dict]:
+        """Chunks les plus proches de la question, de score au moins `min_score`."""
         points = self.client.query_points(
-            collection_name=self.collection, query=self.embed([query])[0], limit=limit).points
+            collection_name=self.collection, query=self.embed([query])[0], limit=limit,
+            score_threshold=min_score).points
         return [{
             'score': p.score,
             'text': p.payload['text'],
             'source': p.payload.get('source_file', 'Unknown'),
+            'path': p.payload.get('source_path', ''),
             'page': p.payload.get('page'),
         } for p in points]

@@ -5,7 +5,7 @@ import argparse
 import sys
 
 from insa_assistant import config
-from insa_assistant.assistant import INSAAssistant, format_context, format_source
+from insa_assistant.assistant import NO_DOCUMENT, INSAAssistant, format_context, format_source
 from insa_assistant.console import use_utf8
 
 HELP = """
@@ -16,20 +16,26 @@ Commandes disponibles:
 """
 
 
-def answer(assistant: INSAAssistant, query: str, show_sources: bool = True, context_only: bool = False) -> str:
-    """Répond à une question et met la réponse en forme pour le terminal."""
+def answer(assistant: INSAAssistant, query: str, show_sources: bool = True, context_only: bool = False) -> None:
+    """Affiche la réponse à une question au fur et à mesure de sa génération."""
     documents = assistant.retrieve_documents(query)
     if not documents:
-        return "❌ Aucun document pertinent trouvé."
+        print(NO_DOCUMENT)
+        return
     if context_only:
-        return format_context(documents)
+        print(format_context(documents))
+        return
 
-    result = assistant.generate_answer(query, documents)
-    lines = ["=" * 80, f"💬 RÉPONSE ({result['model'] or 'sans LLM'})", "=" * 80, result['answer']]
+    print("=" * 80, "💬 RÉPONSE", "=" * 80, sep="\n")
+    stream = assistant.stream_answer(query, documents)
+    for piece in stream:
+        print(piece, end="", flush=True)
+    print(f"\n\n(modèle : {stream.model or 'aucun'})")
+
     if show_sources:
-        lines += ["", "=" * 80, "📖 SOURCES", "=" * 80]
-        lines += [f"{i}. {format_source(doc, show_score=True)}" for i, doc in enumerate(documents, 1)]
-    return "\n".join(lines)
+        print("=" * 80, "📖 SOURCES", "=" * 80, sep="\n")
+        for i, doc in enumerate(documents, 1):
+            print(f"{i}. {format_source(doc, show_score=True)}")
 
 
 def interactive(assistant: INSAAssistant, **options) -> None:
@@ -43,7 +49,9 @@ def interactive(assistant: INSAAssistant, **options) -> None:
             if query.lower() == 'help':
                 print(HELP)
             elif query:
-                print(f"\n{answer(assistant, query, **options)}\n")
+                print()
+                answer(assistant, query, **options)
+                print()
         except (KeyboardInterrupt, EOFError):
             break
         except Exception as e:
@@ -60,6 +68,8 @@ def main() -> int:
     parser.add_argument('--model', default=config.LLM_MODEL, help='Ollama model (default: %(default)s)')
     parser.add_argument('--top-k', type=int, default=config.TOP_K,
                         help='Number of documents to retrieve (default: %(default)s)')
+    parser.add_argument('--min-score', type=float, default=config.MIN_SCORE,
+                        help='Ignore documents below this similarity (default: %(default)s)')
     parser.add_argument('--no-sources', action='store_true', help='Hide source documents in output')
     parser.add_argument('--context-only', action='store_true',
                         help='Print the retrieved context without calling the LLM')
@@ -69,10 +79,10 @@ def main() -> int:
     print("🚀 Initializing INSA Assistant...")
     try:
         assistant = INSAAssistant(args.host, args.port, args.collection, args.embedding_model,
-                                  args.model, args.top_k)
+                                  args.model, args.top_k, args.min_score)
         options = dict(show_sources=not args.no_sources, context_only=args.context_only)
         if args.query:
-            print(answer(assistant, args.query, **options))
+            answer(assistant, args.query, **options)
         else:
             interactive(assistant, **options)
     except Exception as e:

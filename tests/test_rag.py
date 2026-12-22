@@ -1,6 +1,9 @@
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
+import ollama
 import pytest
 from qdrant_client import QdrantClient
 
@@ -72,36 +75,87 @@ def assistant(store):
     return INSAAssistant(store=store, top_k=1)
 
 
-def fake_ollama(monkeypatch, behaviours):
-    calls = []
+class OllamaHandler(BaseHTTPRequestHandler):
+    """Serveur Ollama minimal : `replies` associe un modèle à ses lignes NDJSON (None : 404)."""
 
-    def chat(model, messages):
-        calls.append(model)
-        result = behaviours[model]
-        if isinstance(result, Exception):
-            raise result
-        return {"message": {"content": result}}
+    def do_POST(self):
+        model = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
+        self.server.calls.append(model)
+        lines = self.server.replies.get(model)
+        self.send_response(404 if lines is None else 200)
+        self.end_headers()
+        for line in lines or [{"error": f"model '{model}' not found"}]:
+            self.wfile.write(json.dumps(line).encode() + b"\n")
+
+    def log_message(self, *args):
+        pass
+
+
+def said(*pieces):
+    return [{"message": {"role": "assistant", "content": p}} for p in pieces]
+
+
+@pytest.fixture
+def ollama_server(monkeypatch):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), OllamaHandler)
+    server.calls, server.replies = [], {}
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    client = ollama.Client(host=f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(assistant_module.ollama, "chat", client.chat)
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def test_answer_and_sources(assistant, ollama_server, capsys):
+    ollama_server.replies = {"phi": said("Voici {la}", " réponse", "")}
+    rag_system.answer(assistant, "apache serveur {x}")
+    output = capsys.readouterr().out
+    assert "Voici {la} réponse" in output and "(modèle : phi)" in output
+    assert "apache.txt (page 2) - Score:" in output and "jazz" not in output
+    rag_system.answer(assistant, "apache", context_only=True)
+    assert "[Source: apache.txt (page 2)]" in capsys.readouterr().out
+
+
+def test_answer_is_streamed_piece_by_piece(assistant, ollama_server):
+    ollama_server.replies = {"phi": said("a", "b", "c")}
+    stream = assistant.stream_answer("q", [])
+    pieces = iter(stream)
+    assert (next(pieces), stream.text, stream.model) == ("a", "a", "phi")
+    assert (list(pieces), stream.text) == (["b", "c"], "abc")
+
+
+@pytest.mark.parametrize("phi", [None, said("")])
+def test_falls_back_and_reports_the_model_really_used(assistant, ollama_server, phi):
+    ollama_server.replies = {"phi": phi, "mistral": said("ok")}
+    stream = assistant.stream_answer("q", [])
+    assert "".join(stream) == "ok"
+    assert (ollama_server.calls, stream.model) == (["phi", "mistral"], "mistral")
+
+
+def test_error_after_first_words_keeps_them(assistant, ollama_server):
+    ollama_server.replies = {"phi": said("Début") + [{"error": "out of memory"}], "mistral": said("autre")}
+    text = "".join(assistant.stream_answer("q", []))
+    assert text.startswith("Début") and "interrompue" in text and "out of memory" in text
+    assert ollama_server.calls == ["phi"]
+
+
+def test_unreachable_ollama_shows_excerpts(assistant, monkeypatch):
+    calls, client = [], ollama.Client(host="http://127.0.0.1:1", timeout=5)
+
+    def chat(**kwargs):
+        calls.append(kwargs["model"])
+        return client.chat(**kwargs)
     monkeypatch.setattr(assistant_module.ollama, "chat", chat)
-    return calls
+    stream = assistant.stream_answer("q", assistant.retrieve_documents("apache"))
+    text = "".join(stream)
+    assert calls == ["phi"] and stream.model is None
+    assert "injoignable" in text and "apache apache serveur" in text
 
 
-def test_answer_and_sources(assistant, monkeypatch):
-    fake_ollama(monkeypatch, {"phi": "Voici {la} réponse"})
-    output = rag_system.answer(assistant, "apache serveur {x}")
-    assert "Voici {la} réponse" in output and "apache.txt (page 2) - Score:" in output
-    assert "jazz" not in output
-    assert "[Source: apache.txt (page 2)]" in rag_system.answer(assistant, "apache", context_only=True)
-
-
-def test_falls_back_and_reports_the_model_really_used(assistant, monkeypatch):
-    calls = fake_ollama(monkeypatch, {"phi": RuntimeError("not found"), "mistral": "ok"})
-    result = assistant.generate_answer("q", assistant.retrieve_documents("apache"))
-    assert (calls, result["model"], result["answer"]) == (["phi", "mistral"], "mistral", "ok")
-
-
-def test_unreachable_ollama_is_not_retried(assistant, monkeypatch):
-    calls = fake_ollama(monkeypatch, {"phi": ConnectionError("refused")})
-    result = assistant.generate_answer("q", assistant.retrieve_documents("apache"))
-    assert calls == ["phi"] and result["model"] is None
-    assert "refused" in result["answer"] and "apache apache serveur" in result["answer"]
-    assert assistant.generate_answer("q", [])["model"] is None
+def test_irrelevant_documents_are_ignored(assistant, capsys):
+    assert assistant.retrieve_documents("apache", min_score=0.0)[0]["source"] == "apache.txt"
+    assert assistant.retrieve_documents("apache", min_score=0.999) == []
+    assistant.min_score = 0.999
+    rag_system.answer(assistant, "apache")
+    assert "Aucun document pertinent" in capsys.readouterr().out

@@ -1,0 +1,11 @@
+[
+  {"question": "Comment installer Apache2 ?", "sources": ["REMPLACER_cours_apache.pdf"]},
+  {"question": "Comment fonctionne le protocole TCP/IP ?", "sources": ["REMPLACER_cours_reseaux.pdf"]},
+  {"question": "Qu'est-ce qu'une chaîne de Markov ?", "sources": ["REMPLACER_cours_proba.pdf", "REMPLACER_TD_markov.pdf"]},
+
+  {"question": "Quelle est la recette de la tarte aux pommes ?", "sources": []},
+  {"question": "Qui a gagné la coupe du monde de football en 1998 ?", "sources": []},
+  {"question": "Quel temps fera-t-il demain à Bourges ?", "sources": []},
+  {"question": "Comment soigner un rhume ?", "sources": []},
+  {"question": "Quels sont les plus beaux romans de Victor Hugo ?", "sources": []}
+]

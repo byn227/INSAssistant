@@ -181,6 +181,7 @@ Exemples de questions :
 
 - **Modèle LLM** : Choisir entre phi (rapide), mistral (équilibré), llama2 (qualité)
 - **Nombre de documents** : 1-10 documents à récupérer (moins = plus rapide)
+- **Pertinence minimale** : Ignorer les documents trop éloignés de la question (0,35 par défaut)
 - **Afficher les sources** : Voir les documents utilisés pour la réponse
 - **Connexion Qdrant** : Modifier host/port si nécessaire
 
@@ -197,6 +198,8 @@ INSAssistant/
 ├── celene_scraper.py           # CLI : téléchargement depuis Celene
 ├── rag_system.py               # CLI : questions/réponses
 ├── web_app.py                  # Interface web Streamlit
+├── evaluate.py                 # CLI : évaluation de la recherche
+├── evaluation/                 # Questions annotées
 ├── celene.conf.sample          # Exemple de configuration (à copier en celene.conf)
 ├── requirements*.txt           # Dépendances
 ├── insa_assistant/             # Modules partagés par tous les scripts
@@ -207,7 +210,8 @@ INSAssistant/
 │   ├── text_quality.py         # Détection des problèmes de texte
 │   ├── chunking.py             # Découpage en chunks
 │   ├── vector_store.py         # Embeddings + Qdrant (indexation et recherche)
-│   ├── assistant.py            # Pipeline RAG + Ollama
+│   ├── assistant.py            # Pipeline RAG + Ollama (réponse en streaming)
+│   ├── evaluation.py           # Métriques de recherche et seuil conseillé
 │   └── console.py              # Affichage UTF-8 sous Windows
 ├── Celene_parser/              # Authentification CAS, parsing et téléchargement Celene
 ├── Convert/                    # CLI de préparation des données
@@ -252,6 +256,30 @@ Pour améliorer la vitesse de réponse :
 | **llama2** | 7 GB | ⚡ | ⭐⭐⭐⭐ | Haute qualité |
 | **codellama** | 7 GB | ⚡ | ⭐⭐⭐⭐ | Questions code/programmation |
 | **deepseek-coder** | 6.7 GB | ⚡⚡ | ⭐⭐⭐⭐ | Spécialisé programmation |
+
+## 📏 Évaluer la recherche
+
+`evaluate.py` vérifie que les bons documents sont trouvés, sans appeler le LLM. À lancer avant et
+après chaque changement de modèle d'embedding, de taille de chunks ou de seuil.
+
+```bash
+cp evaluation/questions.sample.json evaluation/questions.json
+# Remplacer les questions et les documents attendus par ceux de vos cours
+python3 evaluate.py
+```
+
+Chaque question indique les documents attendus (`"TD1.pdf"`, ou `"Reseaux/TD1.pdf"` si le nom est
+ambigu). Une liste vide désigne une question hors sujet, qui ne doit trouver aucun document.
+Visez 20 à 30 questions de cours et une dizaine de questions hors sujet.
+
+| Mesure | Signification |
+|--------|---------------|
+| trouvé | Part des questions de cours dont un document attendu est récupéré |
+| MRR | Idem, pondéré par le rang (100 % : toujours en premier) |
+| hors sujet rejeté | Part des questions hors sujet laissées sans document |
+
+Le script affiche aussi le seuil conseillé pour vos documents : le reporter dans `MIN_SCORE`
+(`insa_assistant/config.py`), ou l'essayer avec `--min-score`.
 
 ## 🧪 Tests
 

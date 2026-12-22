@@ -6,7 +6,7 @@ from pathlib import Path
 import streamlit as st
 
 from insa_assistant import config
-from insa_assistant.assistant import INSAAssistant, format_source
+from insa_assistant.assistant import NO_DOCUMENT, INSAAssistant, format_source
 
 LOGO = Path(__file__).parent / "assets" / "insa_logo.png"
 
@@ -60,9 +60,13 @@ CSS = """
 def load_assistant(host: str, port: int, collection: str) -> INSAAssistant:
     """Charge l'assistant une fois par connexion (le modèle d'embedding est lourd).
 
-    Le LLM et top_k sont passés à chaque question : les changer ne recharge rien.
+    Le LLM, top_k et le score minimal sont passés à chaque question : les changer ne recharge rien.
     """
     return INSAAssistant(qdrant_host=host, qdrant_port=port, collection_name=collection)
+
+
+def assistant_header() -> None:
+    st.markdown('<div class="chat-message assistant-message"><b>🤖 Assistant:</b></div>', unsafe_allow_html=True)
 
 
 def display_message(message: dict, show_sources: bool) -> None:
@@ -73,7 +77,7 @@ def display_message(message: dict, show_sources: bool) -> None:
             unsafe_allow_html=True)
         return
 
-    st.markdown('<div class="chat-message assistant-message"><b>🤖 Assistant:</b></div>', unsafe_allow_html=True)
+    assistant_header()
     st.markdown(message['content'])  # Markdown + LaTeX
 
     if show_sources and message.get('sources'):
@@ -101,6 +105,9 @@ def sidebar() -> dict:
                 help="phi est le plus rapide, mistral offre le meilleur équilibre")
             top_k = st.slider("Nombre de documents", min_value=1, max_value=10, value=config.TOP_K,
                               help="Moins de documents = réponse plus rapide")
+            min_score = st.slider("Pertinence minimale", min_value=0.0, max_value=1.0,
+                                  value=config.MIN_SCORE, step=0.05,
+                                  help="Les documents moins proches de la question sont ignorés")
 
         st.subheader("🎨 Affichage")
         show_sources = st.checkbox("Afficher les sources", value=True)
@@ -121,16 +128,25 @@ def sidebar() -> dict:
         st.metric("Questions posées", sum(m['role'] == 'user' for m in st.session_state.messages))
 
     return dict(host=host, port=port, collection=collection,
-                llm_model=llm_model, top_k=top_k, show_sources=show_sources)
+                llm_model=llm_model, top_k=top_k, min_score=min_score, show_sources=show_sources)
 
 
-def ask(assistant: INSAAssistant, query: str, llm_model: str, top_k: int) -> dict:
-    """Interroge l'assistant et renvoie le message à ajouter à la conversation"""
-    documents = assistant.retrieve_documents(query, limit=top_k)
+def ask(assistant: INSAAssistant, query: str, messages: list, settings: dict) -> None:
+    """Affiche la réponse pendant sa génération, puis l'ajoute à la conversation"""
+    documents = assistant.retrieve_documents(query, settings['top_k'], settings['min_score'])
     if not documents:
-        return {'role': 'assistant', 'content': "❌ Aucun document pertinent trouvé pour cette question."}
-    result = assistant.generate_answer(query, documents, llm_model=llm_model)
-    return {'role': 'assistant', 'content': result['answer'], 'sources': documents}
+        messages.append({'role': 'assistant', 'content': NO_DOCUMENT})
+        return
+
+    assistant_header()
+    stream = assistant.stream_answer(query, documents, llm_model=settings['llm_model'])
+    try:
+        st.write_stream(iter(stream))
+    finally:
+        # Streamlit interrompt le script si l'utilisateur clique pendant la génération :
+        # le texte déjà reçu est conservé
+        if stream.text:
+            messages.append({'role': 'assistant', 'content': stream.text, 'sources': documents})
 
 
 def main() -> None:
@@ -177,7 +193,7 @@ def main() -> None:
         display_message(messages[-1], settings['show_sources'])
         try:
             with st.spinner("🤔 Recherche et génération de la réponse..."):
-                messages.append(ask(assistant, query, settings['llm_model'], settings['top_k']))
+                ask(assistant, query, messages, settings)
         except Exception as e:
             st.error(f"❌ Erreur lors de la génération de la réponse: {e}")
         else:

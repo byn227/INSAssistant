@@ -24,6 +24,9 @@ LLM_MODEL = "phi"
 LLM_FALLBACK_MODEL = "mistral"
 LLM_CHOICES = ["phi", "mistral", "llama2", "codellama", "deepseek-coder"]
 TOP_K = 3
+# Similarité minimale d'un document pour être transmis au LLM. Dépend du modèle
+# d'embedding : à recalibrer avec evaluate.py après un changement de modèle.
+MIN_SCORE = 0.35
 
 
 def existing_dir(value: str) -> Path:
