@@ -16,6 +16,8 @@ from cryptography.hazmat.backends import default_backend
 
 from .utils import logger, CAS_SERVICE_ENUM
 
+REQUEST_TIMEOUT = 60  # secondes
+
 
 class SecureStorage:
     """Classe stockant les informations de session de manière sécurisée"""
@@ -94,7 +96,7 @@ class SecureStorage:
             
             self._secure_storage_read_status = True
             self._data = res
-            logger(f"{debug_header} - Data resembles to this {self._data}")
+            logger(f"{debug_header} - Loaded keys: {list(self._data)}")
             return True
             
         except Exception as e:
@@ -145,7 +147,7 @@ class SecureStorage:
     def set_value(self, key: str, value: str):
         """Définit une valeur pour une clé"""
         if self._secure_storage_read_status and self._secure_storage_status:
-            logger(f"[SecureStorage] - setValue: setting key {key} to value {value}")
+            logger(f"[SecureStorage] - setValue: setting key {key}")
             self._data[key] = value
         else:
             raise Exception("SecureStorage function called when no secure storage was set")
@@ -168,7 +170,9 @@ class CASAuth:
     
     SERVICE_PARAM = "?service="
     
-    def __init__(self):
+    def __init__(self, services: Optional[Dict[str, str]] = None):
+        """`services` associe un nom de service à son URL encodée (défaut : CAS_SERVICE_ENUM)."""
+        self.services = services or CAS_SERVICE_ENUM
         self.cas_endpoint = "https://cas.insa-cvl.fr/cas/login"
         self.session = requests.Session()
         self.session_date: Optional[datetime] = None
@@ -200,16 +204,16 @@ class CASAuth:
         """
         start_date = datetime.now()
         
-        if service not in CAS_SERVICE_ENUM:
+        if service not in self.services:
             logger("Service passed in parameters isn't supported or doesn't exist")
             return -1
         
-        cas_service_endpoint = self.cas_endpoint + self.SERVICE_PARAM + CAS_SERVICE_ENUM[service]
+        cas_service_endpoint = self.cas_endpoint + self.SERVICE_PARAM + self.services[service]
         
         try:
             # Récupérer la page de login
             logger(f"Fetching CAS login page: {cas_service_endpoint}")
-            login_page = self.session.get(cas_service_endpoint, headers=self.headers)
+            login_page = self.session.get(cas_service_endpoint, headers=self.headers, timeout=REQUEST_TIMEOUT)
             
             if login_page.status_code != 200:
                 logger("Failed to receive CAS Login page")
@@ -227,8 +231,6 @@ class CASAuth:
             execution = exec_field.get('value')
             event_id = event_id_field.get('value')
             
-            logger(f"Form fields: execution={execution}, eventId={event_id}")
-            
             # Préparer les données de login
             login_data = {
                 'username': login,
@@ -244,7 +246,8 @@ class CASAuth:
                 cas_service_endpoint,
                 headers=self.headers,
                 data=login_data,
-                allow_redirects=False
+                allow_redirects=False,
+                timeout=REQUEST_TIMEOUT
             )
             
             logger(f"Login response status: {response.status_code}")
@@ -274,7 +277,7 @@ class CASAuth:
         """Gère les redirections"""
         redirect_count = 0
         
-        while response.status_code in [302, 303] and redirect_count < 10:
+        while response.status_code in [301, 302, 303] and redirect_count < 10:
             location = response.headers.get('location')
             
             if not location:
@@ -285,8 +288,10 @@ class CASAuth:
             else:
                 new_url = urljoin(response.url, location)
             
-            logger(f"Following redirect to: {new_url}")
-            response = self.session.get(new_url, headers=self.headers, allow_redirects=False)
+            # Sans la query string : elle contient le ticket CAS
+            logger(f"Following redirect to: {new_url.split('?')[0]}")
+            response = self.session.get(new_url, headers=self.headers, allow_redirects=False,
+                                        timeout=REQUEST_TIMEOUT)
             redirect_count += 1
             time.sleep(0.01)
         

@@ -2,13 +2,29 @@
 Module contenant les modèles de données pour Celene Parser
 """
 
+import os
 import subprocess
 import webbrowser
 from pathlib import Path
 from platform import system as sys_platform
 from typing import List, Optional
+from urllib.parse import urlparse
 
-from .utils import logger
+from .utils import CELENE_URL, logger, query_id
+
+
+def _open_path(path: Path):
+    """Ouvre un fichier ou un dossier avec l'application par défaut du système"""
+    system = sys_platform()
+    try:
+        if system == "Windows":
+            os.startfile(path)
+        elif system == "Darwin":  # macOS
+            subprocess.run(["open", path])
+        else:
+            subprocess.run(["xdg-open", path])
+    except OSError as e:
+        logger(f"Error opening {path}: {e}")
 
 
 class FileEntry:
@@ -25,67 +41,40 @@ class FileEntry:
         self.parent = parent
         self.children = children
     
+    def path(self, root_dir: str, folder: bool = False) -> Path:
+        """Chemin local du fichier ; `folder` inclut le dossier parent."""
+        base = Path(root_dir) / self.course_id
+        return base / self.parent / self.name if folder and self.parent else base / self.name
+    
     @staticmethod
     def open_file(file: 'FileEntry', root_dir: str, folder: bool = False):
         """Ouvre le fichier dans l'application préférée"""
-        system = sys_platform()
-        
-        if folder and file.parent:
-            file_path = Path(root_dir) / file.course_id / file.parent / file.name
-        else:
-            file_path = Path(root_dir) / file.course_id / file.name
-        
-        try:
-            if system == "Darwin":  # macOS
-                subprocess.run(["open", file_path])
-            elif system == "Windows":
-                subprocess.run(['cmd', '/c', 'start', '', file_path], shell=True)
-            elif system == "Linux":
-                subprocess.run(["xdg-open", file_path])
-            else:
-                logger(f"Unsupported platform: {system}")
-        except Exception as e:
-            logger(f"Error opening file: {e}")
+        _open_path(file.path(root_dir, folder))
     
     @staticmethod
     def open_file_in_explorer(file: 'FileEntry', root_dir: str, folder: bool = False):
         """Ouvre le fichier dans l'explorateur de fichiers"""
+        file_path = file.path(root_dir, folder)
         system = sys_platform()
-        
-        if folder and file.parent:
-            file_path = Path(root_dir) / file.course_id / file.parent / file.name
-            folder_path = Path(root_dir) / file.course_id / file.parent
-        else:
-            file_path = Path(root_dir) / file.course_id / file.name
-            folder_path = Path(root_dir) / file.course_id
-        
         try:
-            if system == "Linux":
-                logger("Unable to point to a specific file, opening folder instead")
-                subprocess.run(['xdg-open', folder_path])
-            elif system == "Darwin":  # macOS
+            if system == "Darwin":  # macOS
                 subprocess.run(['open', '-R', file_path])
             elif system == "Windows":
-                subprocess.run(['cmd', '/c', 'explorer', '/select,', file_path], shell=True)
+                subprocess.run(f'explorer /select,"{file_path}"')
             else:
-                raise Exception(f"Unsupported platform: {system}")
-        except Exception as e:
+                logger("Unable to point to a specific file, opening folder instead")
+                _open_path(file_path.parent)
+        except OSError as e:
             logger(f"Error opening in file explorer: {e}")
     
     @staticmethod
     def open_link(link: str):
         """Ouvre un lien dans le navigateur"""
-        system = sys_platform()
-        
-        try:
-            if system == "Windows":
-                subprocess.run(['cmd', '/c', 'start', '', link], shell=True)
-            elif system == "Darwin":  # macOS
-                subprocess.run(["open", link])
-            else:  # Linux et autres
-                webbrowser.open(link)
-        except Exception as e:
-            logger(f"Error opening link: {e}")
+        # webbrowser ne passe pas par un shell : un "&" dans l'URL ne peut rien exécuter
+        if urlparse(link).scheme in ("http", "https"):
+            webbrowser.open(link)
+        else:
+            logger("Refusing to open a non-HTTP link")
     
     def __str__(self):
         return f"Nom : {self.name}, type : -{self.type}"
@@ -108,7 +97,6 @@ class Course:
     def construct_from_celene_info(data, parent: Optional[str] = None):
         """Construit depuis un élément HTML"""
         course_atag = data.find("a", class_="aalink stretched-link")
-        logger(f"Course topic: {parent}")
         
         if course_atag:
             course_link = course_atag.get("href")
@@ -130,7 +118,7 @@ class Course:
     def construct_from_file_info(course_file: FileEntry, topic: Optional[str] = None, 
                                  parent_folder: Optional[str] = None):
         """Construit depuis un FileEntry"""
-        sub_course = Course(course_file.name, "https://celene.insa-cvl.fr", 
+        sub_course = Course(course_file.name, CELENE_URL, 
                            course_file.type, topic=topic)
         sub_course.update_download_status()
         sub_course.from_folder = True
@@ -169,9 +157,7 @@ class Classes:
     
     @staticmethod
     def construct_from_celene_info(data):
-        """Construit depuis HTML - nécessite CeleneParser.get_id_from_profile_url()"""
-        from .parser import CeleneParser
-        
+        """Construit depuis HTML"""
         class_url = data.find("a")
         
         if not class_url:
@@ -185,7 +171,11 @@ class Classes:
             return None
         
         course_name = course_name.replace("\t", " ")
-        celene_id = CeleneParser.get_id_from_profile_url(course_url)
+        celene_id = query_id(course_url, "course")
+        
+        if celene_id is None:
+            logger(f"Not a course link: {course_name}")  # ex : "Voir moins"
+            return None
         
         return Classes(course_name, str(celene_id))
     

@@ -7,7 +7,7 @@ Ce module fournit les outils nécessaires pour:
 - Télécharger automatiquement les fichiers et dossiers
 
 Usage:
-    from celene_parser import CeleneParser, Classes
+    from Celene_parser import CeleneParser, Classes
     
     # Créer un parser
     parser = CeleneParser([], root_dir="/path/to/downloads")
@@ -26,7 +26,7 @@ Usage:
 from .parser import CeleneParser
 from .models import FileEntry, Course, Classes
 from .auth import SecureStorage, CASAuth
-from .utils import logger, DEBUG, CAS_SERVICE_ENUM
+from .utils import logger, set_debug, sanitize_filename, CAS_SERVICE_ENUM, CELENE_URL
 
 __version__ = "2.0.0"
 __author__ = "INSA CVL Team"
@@ -46,6 +46,8 @@ __all__ = [
     
     # Utils (public)
     "logger",
-    "DEBUG",
+    "set_debug",
+    "sanitize_filename",
     "CAS_SERVICE_ENUM",
+    "CELENE_URL",
 ]

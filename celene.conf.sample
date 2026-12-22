@@ -1,5 +1,6 @@
 [scraper]
 user = username
 pwd = password
-root_dir = directory for save the data crawl
-base_url = link web insa cvl
+; Dossier de téléchargement, lu ensuite par Convert/Convert_all_to_json.py
+root_dir = Data
+base_url = https://celene.insa-cvl.fr

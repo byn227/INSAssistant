@@ -7,3 +7,6 @@ celene_cookies.pkl
 *.log
 *.pyc
 qdrant_storage/
+.celene_session/
+.pytest_cache/
+.venv/
